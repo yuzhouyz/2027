@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>2027 跨年倒计时烟花</title>
+    <style>
+        body {
+            background: #000;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            cursor: crosshair;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            touch-action: none; /* 禁止移动端默认触摸行为 */
+        }
+        
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        /* 倒计时容器 */
+        #countdown-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 10; /* 确保在烟花上层 */
+            text-align: center;
+            color: white;
+            pointer-events: none; /* 让点击穿透倒计时，不影响放烟花 */
+            width: 100%;
+        }
+
+        .title {
+            font-size: 1.5rem;
+            letter-spacing: 0.2em;
+            margin-bottom: 10px;
+            opacity: 0.8;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+            font-weight: 300;
+        }
+
+        .timer {
+            font-size: 3.5rem;
+            font-weight: 700;
+            text-shadow: 0 0 20px rgba(255,255,255,0.3), 0 4px 10px rgba(0,0,0,0.8);
+            font-feature-settings: "tnum"; /* 等宽数字，防止跳动 */
+            font-variant-numeric: tabular-nums;
+            background: rgba(0, 0, 0, 0.2); /* 轻微背景增强可读性 */
+            backdrop-filter: blur(2px);     /* 轻微模糊背景 */
+            padding: 10px 20px;
+            border-radius: 10px;
+            display: inline-block;
+        }
+
+        .labels {
+            font-size: 0.9rem;
+            opacity: 0.6;
+            margin-top: 5px;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+        }
+
+        .label-item {
+            width: 60px; /* 稍微对齐 */
+        }
+
+        /* 移动端适配 */
+        @media (max-width: 600px) {
+            .timer { font-size: 2rem; }
+            .title { font-size: 1rem; }
+            .label-item { width: 40px; font-size: 0.7rem; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="countdown-container">
+        <div class="title">距离 2027 年还有</div>
+        <div class="timer" id="timer">00:00:00:00</div>
+        <div class="labels">
+            <span class="label-item">天</span>
+            <span class="label-item">时</span>
+            <span class="label-item">分</span>
+            <span class="label-item">秒</span>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+    // --- 倒计时逻辑 ---
+    const timerElement = document.getElementById('timer');
+    const titleElement = document.querySelector('.title');
+    const targetDate = new Date('2027-01-01T00:00:00').getTime();
+
+    function updateCountdown() {
+        const now = new Date().getTime();
+        const distance = targetDate - now;
+
+        if (distance < 0) {
+            timerElement.innerHTML = "2027 新年快乐!";
+            titleElement.style.display = 'none';
+            document.querySelector('.labels').style.display = 'none';
+            return;
+        }
+
+        const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+        const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+        const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+        const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+        // 补零函数
+        const pad = (n) => n < 10 ? '0' + n : n;
+
+        // 格式化输出: 天:时:分:秒
+        // 为了美观，我们加一点空格
+        timerElement.innerHTML = `${pad(days)} : ${pad(hours)} : ${pad(minutes)} : ${pad(seconds)}`;
+    }
+
+    setInterval(updateCountdown, 1000);
+    updateCountdown(); // 立即执行一次
+
+
+    // --- 烟花逻辑 (保持多指触控版本) ---
+    window.requestAnimFrame = (function() {
+        return window.requestAnimationFrame ||
+            window.webkitRequestAnimationFrame ||
+            window.mozRequestAnimationFrame ||
+            function(callback) {
+                window.setTimeout(callback, 1000 / 60);
+            };
+    })();
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    let cw = window.innerWidth;
+    let ch = window.innerHeight;
+    
+    let fireworks = [];
+    let particles = [];
+    let hue = 120;
+    let limiterTotal = 5;
+    let limiterTick = 0;
+    let timerTotal = 80;
+    let timerTick = 0;
+    let mousedown = false;
+    let mx, my;
+    let activeTouches = new Map(); // 多指触控存储
+
+    canvas.width = cw;
+    canvas.height = ch;
+
+    function random(min, max) {
+        return Math.random() * (max - min) + min;
+    }
+
+    function calculateDistance(p1x, p1y, p2x, p2y) {
+        let xDistance = p1x - p2x;
+        let yDistance = p1y - p2y;
+        return Math.sqrt(Math.pow(xDistance, 2) + Math.pow(yDistance, 2));
+    }
+
+    function Firework(sx, sy, tx, ty) {
+        this.x = sx;
+        this.y = sy;
+        this.sx = sx;
+        this.sy = sy;
+        this.tx = tx;
+        this.ty = ty;
+        this.distanceToTarget = calculateDistance(sx, sy, tx, ty);
+        this.distanceTraveled = 0;
+        this.coordinates = [];
+        this.coordinateCount = 3;
+        while(this.coordinateCount--) {
+            this.coordinates.push([this.x, this.y]);
+        }
+        this.angle = Math.atan2(ty - sy, tx - sx);
+        this.speed = 2;
+        this.acceleration = 1.05;
+        this.brightness = random(50, 70);
+        this.targetRadius = 1;
+    }
+
+    Firework.prototype.update = function(index) {
+        this.coordinates.pop();
+        this.coordinates.unshift([this.x, this.y]);
+
+        if (this.targetRadius < 8) {
+            this.targetRadius += 0.3;
+        } else {
+            this.targetRadius = 1;
+        }
+
+        this.speed *= this.acceleration;
+
+        let vx = Math.cos(this.angle) * this.speed;
+        let vy = Math.sin(this.angle) * this.speed;
+        
+        this.distanceTraveled = calculateDistance(this.sx, this.sy, this.x + vx, this.y + vy);
+
+        if (this.distanceTraveled >= this.distanceToTarget) {
+            createParticles(this.tx, this.ty);
+            fireworks.splice(index, 1);
+        } else {
+            this.x += vx;
+            this.y += vy;
+        }
+    }
+
+    Firework.prototype.draw = function() {
+        ctx.beginPath();
+        ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+        ctx.lineTo(this.x, this.y);
+        ctx.strokeStyle = 'hsl(' + hue + ', 100%, ' + this.brightness + '%)';
+        ctx.stroke();
+    }
+
+    function Particle(x, y) {
+        this.x = x;
+        this.y = y;
+        this.coordinates = [];
+        this.coordinateCount = 5;
+        while(this.coordinateCount--) {
+            this.coordinates.push([this.x, this.y]);
+        }
+        this.angle = random(0, Math.PI * 2);
+        this.speed = random(1, 10);
+        this.friction = 0.95;
+        this.gravity = 1;
+        this.hue = random(hue - 50, hue + 50);
+        this.brightness = random(50, 80);
+        this.alpha = 1;
+        this.decay = random(0.015, 0.03);
+    }
+
+    Particle.prototype.update = function(index) {
+        this.coordinates.pop();
+        this.coordinates.unshift([this.x, this.y]);
+        this.speed *= this.friction;
+        this.x += Math.cos(this.angle) * this.speed;
+        this.y += Math.sin(this.angle) * this.speed + this.gravity;
+        this.alpha -= this.decay;
+        
+        if (this.alpha <= this.decay) {
+            particles.splice(index, 1);
+        }
+    }
+
+    Particle.prototype.draw = function() {
+        ctx.beginPath();
+        ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+        ctx.lineTo(this.x, this.y);
+        ctx.strokeStyle = 'hsla(' + this.hue + ', 100%, ' + this.brightness + '%, ' + this.alpha + ')';
+        ctx.stroke();
+    }
+
+    function createParticles(x, y) {
+        let particleCount = 30;
+        while(particleCount--) {
+            particles.push(new Particle(x, y));
+        }
+    }
+
+    function loop() {
+        requestAnimFrame(loop);
+        
+        hue += 0.5;
+        
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.fillRect(0, 0, cw, ch);
+        
+        ctx.globalCompositeOperation = 'lighter';
+        
+        let i = fireworks.length;
+        while(i--) {
+            fireworks[i].draw();
+            fireworks[i].update(i);
+        }
+        
+        let k = particles.length;
+        while(k--) {
+            particles[k].draw();
+            particles[k].update(k);
+        }
+        
+        // 自动烟花逻辑：仅当没人触摸时才自动放
+        if (timerTick >= timerTotal) {
+            if (!mousedown && activeTouches.size === 0) {
+                fireworks.push(new Firework(cw / 2, ch, random(0, cw), random(0, ch / 2)));
+                timerTick = 0;
+            }
+        } else {
+            timerTick++;
+        }
+        
+        // 交互逻辑
+        if (limiterTick >= limiterTotal) {
+            if (mousedown) {
+                fireworks.push(new Firework(cw / 2, ch, mx, my));
+            }
+            activeTouches.forEach((coords, id) => {
+                fireworks.push(new Firework(cw / 2 + random(-50, 50), ch, coords.x, coords.y));
+            });
+            limiterTick = 0;
+        } else {
+            limiterTick++;
+        }
+    }
+
+    // 事件监听
+    canvas.addEventListener('mousedown', function(e) {
+        e.preventDefault();
+        mousedown = true;
+        mx = e.pageX - canvas.offsetLeft;
+        my = e.pageY - canvas.offsetTop;
+    });
+
+    canvas.addEventListener('mouseup', function(e) {
+        e.preventDefault();
+        mousedown = false;
+    });
+
+    canvas.addEventListener('mousemove', function(e) {
+        mx = e.pageX - canvas.offsetLeft;
+        my = e.pageY - canvas.offsetTop;
+    });
+
+    // 触摸逻辑
+    canvas.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+            let t = e.changedTouches[i];
+            activeTouches.set(t.identifier, { x: t.pageX - canvas.offsetLeft, y: t.pageY - canvas.offsetTop });
+        }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+            let t = e.changedTouches[i];
+            if (activeTouches.has(t.identifier)) {
+                activeTouches.set(t.identifier, { x: t.pageX - canvas.offsetLeft, y: t.pageY - canvas.offsetTop });
+            }
+        }
+    }, { passive: false });
+
+    function handleTouchEnd(e) {
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+            activeTouches.delete(e.changedTouches[i].identifier);
+        }
+    }
+
+    canvas.addEventListener('touchend', handleTouchEnd);
+    canvas.addEventListener('touchcancel', handleTouchEnd);
+
+    window.addEventListener('resize', function() {
+        cw = window.innerWidth;
+        ch = window.innerHeight;
+        canvas.width = cw;
+        canvas.height = ch;
+    });
+
+    loop();
+</script>
+</body>
+</html>
